@@ -405,20 +405,99 @@ foreach $bam (@ARGV){
 $pm->wait_all_children;
 ```
 ## after filtering with dedup,  Variant calling using bcf tools
-Submitted 06_VariantCall_BCF.sh
-```
+Submitted [06_VariantCall_BCF.sh](06_VariantCall_BCF.sh)
+```sh
+#!/bin/sh
+#SBATCH --time=240:00:00
+#SBATCH --nodes=1
+#SBATCH --ntasks=24
+#SBATCH --account=gompert-np
+#SBATCH --partition=gompert-np
+#SBATCH --job-name=bcf_call
+#SBATCH --mail-type=FAIL
+#SBATCH --mail-user=alia.donley@usu.edu
 
+
+module load samtools
+## version 1.16
+module load bcftools
+## version 1.16
+
+cd /uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/xerces/vcf
+perl /uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/BcfForkXer.pl chrom*list 
 
 
  variant call the bams, to vcf, and then use bcfconsensus (takes original genome and those vcfs)
+```
+Which ran [BcfForkXer.pl](BcfForkXer.pl):
+```pl
+#!/usr/bin/perl
+#
+# samtools/bcftools variant calling by chromosome, xerces (ENA) on G. alexis
+#
 
+use Parallel::ForkManager;
+my $max = 24;
+my $pm = Parallel::ForkManager->new($max);
+my $genome = "/uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/ReferenceGenome/GCA_905404095.1_ilGlaAlex1.1_genomic.fna";
 
+FILES:
+foreach $chrom (@ARGV){
+        $pm->start and next; ## fork
+        $chrom =~ /chrom([0-9]+)\.list/ or die "failed here: $chrom\n";
+        $out = "xer_alexis_chrom$1";
+        system "bcftools mpileup -b bams_xerces_alexis -d 1000 -f $genome -R $chrom -a FORMAT/DP,FORMAT/AD -q 20 -Q 30 -I -Ou | bcftools call -v -c -p 0.01 -Ov -o $out.vcf 2> $out.log\n";
+        $pm->finish;
+}
 
+$pm->wait_all_children;
+```
+output:
 
+# Making Corrected Reference Genome (consensus)
+Indexes new reference
+[07_consensus.sh](07_consensus.sh)
+```sh
+#!/bin/sh
+#SBATCH --time=24:00:00
+#SBATCH --nodes=1
+#SBATCH --ntasks=4
+#SBATCH --mem=32G
+#SBATCH --account=gompert-np
+#SBATCH --partition=gompert-np
+#SBATCH --job-name=xer_cons
+#SBATCH --mail-type=FAIL
+#SBATCH --mail-user=alia.donley@usu.edu
+#SBATCH -o /uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/logs/xer_cons_%j.out
 
+module load samtools/1.16
+module load bcftools/1.16
+ml bwa
 
+GENOME=/uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/ReferenceGenome/GCA_905404095.1_ilGlaAlex1.1_genomic.fna
+BWAMEM2=/uufs/chpc.utah.edu/common/home/u6000989/source/bwa-mem2-2.0pre2_x64-linux/bwa-mem2
+cd /uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/xerces/vcf
 
+# merge the 24 chromosome files, put them back in reference order
+# Merged these beforehand in bash
+#bcftools concat -Ou $(ls xer_alexis_chrom*.vcf.gz | sort -V) \
+ # | bcftools sort -T ./sort_tmp -Oz -o xer_alexis_all_ref.vcf.gz
+#bcftools index xer_alexis_all.vcf.gz
 
+# filter: QUAL>10 (90% confidence), homozygous alt in more than half the samples
+bcftools view -i 'QUAL>10 && COUNT(GT="AA") > N_SAMPLES/2' \
+  -Oz -o xer_alexis_consensus_sites.vcf.gz xer_alexis_all_ref.vcf.gz
+bcftools index xer_alexis_consensus_sites.vcf.gz
+
+# apply to alexis to make the xerces-corrected genome
+bcftools consensus -f $GENOME xer_alexis_consensus_sites.vcf.gz > xerces_corrected_alexis.fna
+
+# index for every aligner you use
+samtools faidx xerces_corrected_alexis.fna
+bwa index xerces_corrected_alexis.fna
+$BWAMEM2 index xerces_corrected_alexis.fna
+```
+output: 
 
 
 
