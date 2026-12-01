@@ -342,8 +342,10 @@ $pm->wait_all_children;
 
 ## Decided to use the xerces set aligned to alexis using bwamem2.
 
-# Need to duplicate first using dedup. Submit
+# Need to duplicate first using dedup. 
+Input is the 14 published xerces samples (ENA blah blah). Reads have been cleaned with Soapnuke (min 30bp). 
 
+Submit
 05.5_dedup_xer.sh
 ```
 #!/bin/sh
@@ -404,6 +406,7 @@ foreach $bam (@ARGV){
 
 $pm->wait_all_children;
 ```
+output xerces/bwamem2/dedup_ERR*.bam
 ## after filtering with dedup,  Variant calling using bcf tools
 Submitted [06_VariantCall_BCF.sh](06_VariantCall_BCF.sh)
 ```sh
@@ -452,7 +455,7 @@ foreach $chrom (@ARGV){
 
 $pm->wait_all_children;
 ```
-output:
+output:24 vcfs, compressed with bgzip and indexed 
 
 # Making Corrected Reference Genome (consensus)
 Indexes new reference
@@ -499,16 +502,203 @@ $BWAMEM2 index xerces_corrected_alexis.fna
 ```
 output: 
 
+# Alignment 
+
+[08_align_own_xerces.sh](08_align_own_xerces.sh)
+```
+#!/bin/sh
+#SBATCH --time=240:00:00
+#SBATCH --nodes=1
+#SBATCH --ntasks=24
+#SBATCH --mem=200G
+#SBATCH --account=gompert-np
+#SBATCH --partition=gompert-np
+#SBATCH --job-name=xer_aln_own
+#SBATCH --mail-type=FAIL,END
+#SBATCH --mail-user=alia.donley@usu.edu
+#SBATCH -o xer_aln_own_%j.out
 
 
+module load samtools
+## version 1.16
 
+mkdir -p /uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/own/bwamem2_cons
+cd /uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/own/bwamem2_cons
 
+perl /uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/BwaMem2ForkOwn.pl ../soapnuke/clean/*/*_1.fq.gz
+```
+Which ran: [BwaMem2ForkOwn.pl](BwaMem2ForkOwn.pl)
+```
+#!/usr/bin/perl
+#
+# bwa-mem2 alignment of own xerces samples (SOAPnuke-cleaned pairs)
+# to the xerces-corrected alexis consensus genome
+#
+# usage (from own/bwamem2_cons): perl ../../BwaMem2ForkOwn.pl ../soapnuke/clean/*/*_1.fq.gz
+#
 
+use Parallel::ForkManager;
+my $max = 8;
+my $pm = Parallel::ForkManager->new($max);
 
+my $bwamem2 = "/uufs/chpc.utah.edu/common/home/u6000989/source/bwa-mem2-2.0pre2_x64-linux/bwa-mem2";
+my $genome = "/uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/xerces/vcf/xerces_corrected_alexis.fna";
 
+FILES:
+foreach $fq1 (@ARGV){
+        $pm->start and next FILES; ## fork
+        $fq1 =~ m/([^\/]+)_1\.fq\.gz$/ or die "failed to match $fq1\n";
+        $ind = $1;
+        ($fq2 = $fq1) =~ s/_1\.fq\.gz$/_2.fq.gz/;
+        system "$bwamem2 mem -t 1 -k 19 -r 1.5 -R \'\@RG\\tID:Own-$ind\\tLB:Own-$ind\\tSM:Own-$ind\' $genome $fq1 $fq2 2> ${ind}_xercons.bwa.log | samtools sort -@ 2 -O BAM -o ${ind}_xercons.bam - && samtools index -@ 2 ${ind}_xercons.bam && samtools flagstat ${ind}_xercons.bam > ${ind}_xercons.flagstat.txt\n";
+        $pm->finish;
+}
 
+$pm->wait_all_children;
+```
+Here are the alignment rates for my own 8 samples, got these numbers by running the samtools flagstat command in BwaMem2ForkOwn.pl, and ran ```grep -H "mapped (" own/bwamem2_cons/*_xercons.flagstat.txt | grep -v primary``` to pull the % from it. These include soft clipped reads. 
 
+| Sample | Mapped |
+|------------|------------|
+| 1_S1  | 98.26% |
+| 2_S2  | 98.15% | 
+| 3_S3  | 98.55% |
+| 4_S4  | 94.32% |
+| 5_S5  | 96.42% |
+| 6_S6  | 98.21% |
+| 7_S7  | 98.67% |
+| 8_S8  | 97.42% |
 
+# Removing PCR Duplicates w/ dedup
+Using samtools (version 1.16) to remove PCR duplicates. Put MapQ>/ 20 (same threshold used in variant calling for confidently placed reads). Submitted [09_DedupOwnXer.sh](09_DedupOwnXer.sh):
+```
+#!/bin/sh
+#SBATCH --time=72:00:00
+#SBATCH --nodes=1
+#SBATCH --ntasks=8
+#SBATCH --mem=96G
+#SBATCH --account=gompert-np
+#SBATCH --partition=gompert-np
+#SBATCH --job-name=dedup_own
+#SBATCH --mail-type=FAIL,END
+#SBATCH --mail-user=alia.donley@usu.edu
+#SBATCH -o /uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/logs/%x_%j.out
 
+module load samtools
+## version 1.16
+cd /uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/own/bwamem2_cons
+perl /uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/DedupForkOwn.pl *_xercons.bam
+```
+Which ran: [DedupForkOwn.pl](DedupForkOwn.pl)
+```
+#!/usr/bin/perl
+#
+# PCR duplicate removal with samtools
+# own xerces samples, bwa-mem2 BAMs on the xerces-corrected alexis consensus
+#
+# usage (from own/bwamem2_cons): perl ../../DedupForkOwn.pl *_xercons.bam
+#
 
+use Parallel::ForkManager;
+my $max = 8;
+my $pm = Parallel::ForkManager->new($max);
 
+my $tmp = "/scratch/general/nfs1/u6047808/dedup_own";
+system "mkdir -p $tmp\n";
+
+FILES:
+foreach $bam (@ARGV){
+        $pm->start and next FILES; ## fork
+        ## sample names have underscores (1_S1), so match everything before _xercons
+        $bam =~ m/^([^\/]+)_xercons\.bam$/ or die "failed to match $bam\n";
+        $base = $1."_xercons";
+        system "samtools collate -o co_$base.bam $bam $tmp/t$base\n";
+        system "samtools fixmate -m co_$base.bam fix_$base.bam\n";
+        system "samtools sort -T $tmp/s$base -o sort_$base.bam fix_$base.bam\n";
+        ## using default definition of dups
+        ## measure positions based on template start/end (default). = -m t
+        system "samtools markdup -T $tmp/m$base -r -f dedup_$base.stats.txt sort_$base.bam dedup_$base.bam\n";
+        system "samtools index dedup_$base.bam\n";
+        system "samtools flagstat dedup_$base.bam > dedup_$base.flagstat.txt\n";
+        ## remove intermediates once dedup BAM is indexed
+        system "[ -s dedup_$base.bam.bai ] && rm -f co_$base.bam fix_$base.bam sort_$base.bam\n";
+        $pm->finish;
+}
+
+$pm->wait_all_children;
+```
+Output: own/bwamem2_cons/dedup_<id>_xercons.bam
+To check coverage and bp by using these two commands:
+```
+for f in dedup_*_xercons.stats.txt; do
+  echo "$f $(grep -m1 'READ:' $f | awk '{print $2}') reads, $(grep 'DUPLICATE TOTAL' $f | awk '{print $3}') duplicates"
+done
+```
+and
+```
+module load samtools
+for b in dedup_*_xercons.bam; do
+  echo "$b $(samtools coverage -q 20 $b | awk 'NR>1{l+=$3; c+=$5; d+=$7*$3} END{printf "mean depth %.1fx, %.1f%% of genome covered", d/l, 100*c/l}')"
+done
+```
+To get this:
+| Sample | Reads | Duplication rate | Reads left | Mean depth | Genome covered |
+|------------|------------|------------|------------|------------|------------|
+| 1_S1  | 76.8M | 32.6% | 51.8M | 3.1x | 46.4% |
+| 2_S2  | 101.4M | 40.1% | 60.7M | 3.4x | 48.4% |
+| 3_S3  | 94.5M | 39.9% | 56.8M | 3.3x | 47.3% |
+| 4_S4  | 30.3M | 57.8% | 12.8M | 0.4x | 14.7% |
+| 5_S5  | 78.3M | 64.9% | 27.5M | 0.9x | 28.4% |
+| 6_S6  | 114.4M | 18.7% | 93.1M | 6.1x | 53.0% |
+| 7_S7  | 96.1M | 21.3% | 75.6M | 5.1x | 51.5% |
+| 8_S8  | 97.1M | 42.4% | 55.9M | 2.5x | 41.4% |
+
+# Variant Calling Own Samples
+Submitted [10_VariantCall_own.sh](10_VariantCall_own.sh)
+```
+#!/bin/sh
+#SBATCH --time=240:00:00
+#SBATCH --nodes=1
+#SBATCH --ntasks=24
+#SBATCH --mem=96G
+#SBATCH --account=gompert-np
+#SBATCH --partition=gompert-np
+#SBATCH --job-name=bcf_own
+#SBATCH --mail-type=FAIL,END
+#SBATCH --mail-user=alia.donley@usu.edu
+#SBATCH -o /uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/logs/%x_%j.out
+
+module load samtools
+## version 1.16
+module load bcftools
+## version 1.16
+cd /uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/own/vcf
+perl /uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/BcfForkOwn.pl chrom*list
+```
+Which ran [BcfForkOwn.pl](BcfForkOwn.pl):
+```
+#!/usr/bin/perl
+#
+# samtools/bcftools variant calling by chromosome
+# own xerces samples (bwa-mem2, dedup) on the xerces-corrected alexis consensus
+#
+# usage (from own/vcf): perl ../../BcfForkOwn.pl chrom*list
+#
+
+use Parallel::ForkManager;
+my $max = 24;
+my $pm = Parallel::ForkManager->new($max);
+
+my $genome = "/uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/xerces/vcf/xerces_corrected_alexis.fna";
+my $bams = "bams_own_xercons";
+
+foreach $chrom (@ARGV){
+$pm->start and next; ## fork
+$chrom =~ /chrom([0-9]+)\.list/ or die "failed here: $chrom\n";
+$out = "own_xercons_chrom$1";
+system "bcftools mpileup -b $bams -d 1000 -f $genome -R $chrom -a FORMAT/DP,FORMAT/AD -q 20 -Q 30 -I -Ou 2> $out.mpileup.log | bcftools call -v -c -p 0.01 -Oz -o $out.vcf.gz 2> $out.call.log && bcftools index $out.vcf.gz\n";
+$pm->finish;
+}
+
+$pm->wait_all_children;
+```
