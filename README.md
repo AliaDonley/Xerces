@@ -3,7 +3,7 @@ Xerces samples 1-8 (4 xerces phenotypes, 4 antiacis phenotypes) extracted with N
 /uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces
 
 # RAW DATA
-G. alexis genome downloaded from NCBI using [01_download_reference.sh](01_download_reference.sh)
+G. alexis genome downloaded from NCBI using [01_get_reference.sh](01_get_reference.sh)
 ```sh
 #!/bin/sh
 #SBATCH --time=24:00:00
@@ -27,7 +27,7 @@ gunzip -k GCA_905404095.1_ilGlaAlex1.1_genomic.fna.gz
 bwa index GCA_905404095.1_ilGlaAlex1.1_genomic.fna
 samtools faidx GCA_905404095.1_ilGlaAlex1.1_genomic.fna
 ```
-Lygdamus and Xerces data obtained using 03_download_lygdamus.sh and 03_download_xerces.sh. Lyg will be shown below. All prep steps for this download are detailed in the file above labelled [02_inbetween_steps.bash](02_inbetween_steps.bash)
+Lygdamus and Xerces data obtained using 03_download_lygdamus.sh and 03_download_xerces.sh. Lyg will be shown below. All prep steps for this download are detailed in the file above labelled [02_inbetween_downloads.bash](02_inbetween_downloads.bash)
 ```sh
 #!/bin/sh
 #SBATCH --time=24:00:00
