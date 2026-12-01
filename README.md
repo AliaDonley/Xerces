@@ -124,7 +124,7 @@ $pm->wait_all_children;
 
 
 
-Retried cleaning with Soapnuke like last time. Submitted Soapnuke.sh (has all lyg, xer, and my own):
+Retried cleaning with Soapnuke like last time. Submitted [Soapnuke.sh](Soapnuke.sh) (has all lyg, xer, and my own):
 ```
 #!/bin/sh
 #SBATCH --time=240:00:00
@@ -171,7 +171,7 @@ foreach $fq1 (@ARGV){
 }
 $pm->wait_all_children;
 ```
-Also have nukeForkLyg.pl and nukeForkOwn.pl
+Also have [nukeForkLyg.pl](nukeForkLyg.pl) and [nukeForkOwn.pl](nukeForkOwn.pl)
 
 ## Alignment of my own samples will depend on which alignment worked better. I'm running bwamem2 and bwa aln. bwamem2 uses softclipping and I want to be sure the alignment rates are not vastly different. 
 
