@@ -27,7 +27,7 @@ gunzip -k GCA_905404095.1_ilGlaAlex1.1_genomic.fna.gz
 bwa index GCA_905404095.1_ilGlaAlex1.1_genomic.fna
 samtools faidx GCA_905404095.1_ilGlaAlex1.1_genomic.fna
 ```
-Lygdamus and Xerces data obtained using 03_download_lygdamus.sh and 03_download_xerces.sh. Lyg will be shown below. All prep steps for this download are detailed in the file above labelled [02_inbetween_downloads.bash](02_inbetween_downloads.bash)
+Lygdamus and Xerces data obtained using [03_download_lygdamus.sh](03_download_lygdamus.sh) and [03_download_xerces.sh](03_download_xerces.sh). Lyg will be shown below. All prep steps for this download are detailed in the file above labelled [02_inbetween_downloads.bash](02_inbetween_downloads.bash)
 ```sh
 #!/bin/sh
 #SBATCH --time=24:00:00
