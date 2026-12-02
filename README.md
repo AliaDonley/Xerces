@@ -1,5 +1,13 @@
 Xerces samples 1-8 (4 xerces phenotypes, 4 antiacis phenotypes) extracted with NEB kit, lib prepped with IDT 16rxn ssnda kit. 
 
+My 8 samples have been aligned, filtered for pcr duplicates, and variant called against a xerces corrected G. alexis reference, giving 2,240,565 filtered snps across 7 samples (leaving out poor quality sample 4). Reference was built from 14 published xerces samples from NCBI. All 8 of my samples are low coverage (.4-6.1x) and show obvious aDNA damage. Want to decide on:
+
+- actually dropping sample 4 given its really low coverage
+- setting genotypes with fewer than 2 reads to missing (so as to remove noise)
+- obviously removing c to t and g to a snps to get rid of damage
+- Add a site maximum depth and a site minimum depth? (removing dupllicated regions or repeats and sites w/ too few reads)
+- use hard genotupes or gentoype liklihoods downstream givin the depths (fact vs most likely)
+
 /uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces
 
 # RAW DATA
