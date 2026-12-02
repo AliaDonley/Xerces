@@ -2,7 +2,8 @@ Xerces samples 1-8 (4 xerces phenotypes, 4 antiacis phenotypes) extracted with N
 
 My 8 samples have been aligned, filtered for pcr duplicates, and variant called against a xerces corrected G. alexis reference, giving 2,240,565 filtered snps across 7 samples (leaving out poor quality sample 4). Reference was built from 14 published xerces samples from NCBI. All 8 of my samples are low coverage (.4-6.1x) and show obvious aDNA damage. Want to decide on:
 
-- actually dropping sample 4 given its really low coverage - do a quality a check on all. if quality is fine, keep in for variant calling. 
+- actually dropping sample 4 given its really low coverage - do a quality a check on all. if quality is fine, keep in for variant calling. fragment size distributions. alignment rates 
+-     bwamem sam c and sam p in parallelpaired end or single end. run aln. sa (sa and pe. do pe). set number of mismatches you're allowing. total to 4 or 5. number in seed 20bp and 2 in seed. will drop alignment rate. what does fragment size distribution look like. with aln and sam p. do mapdamage on bwamem2 and bwaaln samp. run countsoftclip on .sam files on bwamem and aln samp files to check soft clipping numbers. 
 - setting genotypes with fewer than 2 reads to missing (so as to remove noise)
 - obviously removing c to t and g to a snps to get rid of damage
 - Add a site maximum depth and a site minimum depth? (removing dupllicated regions or repeats and sites w/ too few reads)
