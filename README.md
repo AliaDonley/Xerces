@@ -706,3 +706,121 @@ $pm->finish;
 
 $pm->wait_all_children;
 ```
+
+
+# Mapdamage
+Decided we needed to run mapdamage on both sets of alignment methods to assess damage and softclipping. Went with bwaaln-sampe (paired end generation) takes the intermediate .sai files from the first step of alignemnt and converts them into a standard alignment file. 
+
+## BWA-ALN sampe
+
+## BWA-MEM2
+Took my raw 8 samples, which were cleaned by soapnuke and merged them before alignment. Used (03_Merge_own_full.sh)[03_Merge_own_full.sh]
+```
+#!/bin/sh
+#SBATCH --time=72:00:00
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --mem=64G
+#SBATCH --account=usubio-kp
+#SBATCH --partition=usubio-kp
+#SBATCH --job-name=merge_full
+#SBATCH -o /uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/MapDamage/logs/%x_%j.out
+#SBATCH --mail-type=FAIL,END
+#SBATCH --mail-user=alia.donley@usu.edu
+
+
+MD=/uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/MapDamage
+cd $MD/merged_fastq
+
+perl $MD/MergeFullForkOwn.pl 1_S1 2_S2 3_S3 4_S4 5_S5 6_S6 7_S7 8_S8
+
+## summary: pairs in, pairs merged, % merged, insert size peak
+echo -e "sample\tpairs_in\tpairs_merged\tpct_merged\tinsert_peak" > merge_summary.tsv
+
+for s in 1_S1 2_S2 3_S3 4_S4 5_S5 6_S6 7_S7 8_S8; do
+  L=${s}_fastp.log
+  pin=$(grep -m1 -A1 "Read1 before filtering" $L | grep -oP 'total reads: \K[0-9]+')
+  pm=$(grep -m1 "Read pairs merged" $L | grep -oP '[0-9]+$')
+  pct=$(grep -m1 "% of original read pairs" $L | grep -oP '[0-9.]+%')
+  ins=$(grep -m1 "Insert size peak" $L | grep -oP '[0-9]+$')
+  echo -e "$s\t$pin\t$pm\t$pct\t$ins" >> merge_summary.tsv
+done
+```
+Which ran: (MergeFullForkOwn.pl)[MergeFullForkOwn.pl]
+```
+#!/usr/bin/perl
+#
+# merge overlapping read pairs of the FULL SOAPnuke-cleaned own samples with fastp
+# output: <sample>_merged.fq.gz + fastp html/json/log reports, in MapDamage/merged_fastq
+# to be followed by alignment 
+# usage (from MapDamage/merged_fastq): perl ../MergeFullForkOwn.pl 1_S1 2_S2 ... 8_S8
+#
+
+use Parallel::ForkManager;
+my $max = 8;
+my $pm = Parallel::ForkManager->new($max);
+
+my $clean  = "/uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/own/soapnuke/clean";
+my $envbin = "/uufs/chpc.utah.edu/common/home/u6047808/miniforge3/envs/mapdamage/bin";
+
+FILES:
+foreach $base (@ARGV){
+$pm->start and next FILES; ## fork
+$r1 = "$clean/$base/$base"."_1.fq.gz";
+$r2 = "$clean/$base/$base"."_2.fq.gz";
+## --merge: join overlapping pairs into one read per molecule
+## --detect_adapter_for_pe: trim any adapter SOAPnuke missed
+## --length_required 30: same minimum length as SOAPnuke
+system "$envbin/fastp -i $r1 -I $r2 --merge --merged_out $base"."_merged.fq.gz --detect_adapter_for_pe --length_required 30 -w 4 -j $base"."_fastp.json -h $base"."_fastp.html 2> $base"."_fastp.log\n";
+$pm->finish;
+}
+
+$pm->wait_all_children;
+```
+This gave a raw, fully merged....something. I can now align these samples to the corrected consensus genome (xerces to alexis). To do this, I used (04_align_merged_Xer_bwamem2.sh)[04_align_merged_xer_bwamem2.sh]:
+```
+#!/bin/bash
+#SBATCH --time=240:00:00
+#SBATCH --nodes=1
+#SBATCH --ntasks=14
+#SBATCH --mem=320G
+#SBATCH --account=gompert-kp
+#SBATCH --partition=gompert-kp
+#SBATCH --job-name=bwamem-merged
+#SBATCH -o /uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/MapDamage/logs/%x_%j.out
+#SBATCH --mail-type=FAIL,END
+#SBATCH --mail-user=alia.donley@usu.edu
+
+ml samtools
+cd /uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/MapDamage/merged_bwamem2
+perl ../BwaMem2MergedForkOwn.pl ../merged_fastq/*_merged.fq.gz
+```
+Which ran (BwaMem2MergedForkOwn.pl)[BwaMem2MergedForkOwn.pl]
+```
+#!/usr/bin/perl
+#
+# bwa-mem2 alignment of own xerces samples (fastp-MERGED reads, single-end)
+# to the xerces-corrected alexis consensus genome
+#
+# usage (from MapDamage/merged_bwamem2): perl ../BwaMem2MergedForkOwn.pl ../merged_fastq/*_merged.fq.gz
+#
+
+use Parallel::ForkManager;
+my $max = 8;
+my $pm = Parallel::ForkManager->new($max);
+
+my $bwamem2 = "/uufs/chpc.utah.edu/common/home/u6000989/source/bwa-mem2-2.0pre2_x64-linux/bwa-mem2";
+my $genome = "/uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/xerces/vcf/xerces_corrected_alexis.fna";
+
+FILES:
+foreach $fq (@ARGV){
+        $pm->start and next FILES; ## fork
+        $fq =~ m/([^\/]+)_merged\.fq\.gz$/ or die "failed to match $fq\n";
+        $ind = $1;
+        ## merged reads are single-end: one fastq per sample
+        system "$bwamem2 mem -t 1 -k 19 -r 1.5 -R \'\@RG\\tID:Own-$ind\\tLB:Own-$ind\\tSM:Own-$ind\' $genome $fq 2> ${ind}_xercons_merged.bwa.log | samtools sort -@ 2 -O BAM -o ${ind}_xercons_merged.bam - && samtools index -@ 2 ${ind}_xercons_merged.bam && samtools flagstat ${ind}_xercons_merged.bam > ${ind}_xercons_merged.flagstat.txt\n";
+        $pm->finish;
+}
+
+$pm->wait_all_children;
+```
