@@ -777,6 +777,7 @@ $pm->finish;
 
 $pm->wait_all_children;
 ```
+Output folder: merged_fastq/
 This gave a raw, fully merged....something. I can now align these samples to the corrected consensus genome (xerces to alexis). To do this, I used (04_align_merged_Xer_bwamem2.sh)[04_align_merged_xer_bwamem2.sh]:
 ```
 #!/bin/bash
@@ -824,3 +825,86 @@ foreach $fq (@ARGV){
 
 $pm->wait_all_children;
 ```
+output folder: merged_bwamem2/
+Then ran dedup and mapDamage with (05_dedup_mapdamage_merged.sh)[05_dedup_mapdamage_merged.sh]
+```
+#!/bin/bash
+#SBATCH --time=220:00:00
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --mem=128G
+#SBATCH --account=gompert-np
+#SBATCH --partition=gompert-np
+#SBATCH --job-name=md-merged
+#SBATCH -o /uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/MapDamage/logs/%x_%j.out
+#SBATCH --mail-type=FAIL,END
+#SBATCH --mail-user=alia.donley@usu.edu
+
+
+ml samtools
+ml seqtk
+## seqtk is used by mapDamage for dnacomp_genome.txt
+
+MD=/uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/MapDamage
+cd $MD/merged_bwamem2
+perl ../DedupMapDamageMergedForkOwn.pl *_xercons_merged.bam
+
+## one summary table for the screenshot
+OUT=$MD/mapdamage_full_mem2/mapdamage_full_summary.tsv
+echo -e "sample\tpct_merged\tpct_mapped\tpct_dup\tmedian_len\tCtoT_5p1\tCtoT_5p10\tGtoA_3p1\tGtoA_3p10\tDeltaS\tDeltaD\tLambda" > $OUT
+for f in *_xercons_merged.flagstat.txt; do
+  case $f in dedup_*) continue;; esac
+  s=${f%_xercons_merged.flagstat.txt}
+  d=$MD/mapdamage_full_mem2/$s
+  mrg=$(grep -m1 "% of original read pairs" $MD/merged_fastq/${s}_fastp.log | grep -oP '[0-9.]+%')
+  map=$(grep -m1 'mapped (' $f | sed 's/.*(\([0-9.]*\)%.*/\1/')
+  dup=$(grep -m1 "DUPLICATE TOTAL" dedup_${s}_xercons_merged.stats.txt | awk '{print $3}')
+  tot=$(grep -m1 "READ:" dedup_${s}_xercons_merged.stats.txt | awk '{print $2}')
+  pdup=$(awk -v a=$dup -v b=$tot 'BEGIN{if(b>0) printf "%.1f", 100*a/b}')
+  med=$(awk '!/^#/ && $2~/^[0-9]+$/ {n[$2]+=$3; t+=$3} END{c=0; for(l=1;l<=1000;l++){c+=n[l]; if(c>=t/2){print l; exit}}}' $d/lgdistribution.txt)
+  f5=$d/5pCtoT_freq.txt; f3=$d/3pGtoA_freq.txt
+  dmg="$(awk 'NR==2{print $2}' $f5)\t$(awk 'NR==11{print $2}' $f5)\t$(awk 'NR==2{print $2}' $f3)\t$(awk 'NR==11{print $2}' $f3)"
+  st=$(awk -F, '{gsub(/"/,"")} NR==1{for(i=1;i<=NF;i++)c[$i]=i; next} $1=="Mean"{printf "%.4f\t%.4f\t%.3f", $c["DeltaS"], $c["DeltaD"], $c["Lambda"]}' $d/Stats_out_MCMC_iter_summ_stat.csv)
+  echo -e "$s\t$mrg\t$map\t$pdup\t$med\t$dmg\t$st" >> $OUT
+done
+```
+Which ran (DedupMapDamageMergedForkOwn.pl)[DedupMapDamageMergedForkOwn.pl]
+```
+#!/usr/bin/perl
+#
+# dedup merged-read bwa-mem2 BAMs (single-end), keep MAPQ >= 20 primary reads,
+# then mapDamage: plots + lgdistribution + Bayesian stats (1M-read downsample),
+# then --rescale-only on all reads
+#
+# usage (from MapDamage/merged_bwamem2): perl ../DedupMapDamageMergedForkOwn.pl *_xercons_merged.bam
+#
+
+use Parallel::ForkManager;
+my $max = 8;
+my $pm = Parallel::ForkManager->new($max);
+
+my $genome = "/uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/xerces/vcf/xerces_corrected_alexis.fna";
+my $envbin = "/uufs/chpc.utah.edu/common/home/u6047808/miniforge3/envs/mapdamage/bin";
+my $mdout  = "/uufs/chpc.utah.edu/common/home/u6047808/Xerces/ADXerces/MapDamage/mapdamage_full_mem2";
+my $tmp    = "/scratch/general/nfs1/u6047808/dedup_merged";
+system "mkdir -p $tmp $mdout\n";
+
+FILES:
+foreach $bam (@ARGV){
+        $pm->start and next FILES; ## fork
+        $bam =~ m/^([^\/]+)_xercons_merged\.bam$/ or die "failed to match $bam\n";
+        $ind = $1;
+        ## single-end dedup (merged reads)
+        system "samtools markdup -T $tmp/m$ind -r -f dedup_${ind}_xercons_merged.stats.txt $bam dedup_${ind}_xercons_merged.bam && samtools index dedup_${ind}_xercons_merged.bam && samtools flagstat dedup_${ind}_xercons_merged.bam > dedup_${ind}_xercons_merged.flagstat.txt\n";
+        ## MAPQ >= 20 primary reads for mapDamage
+        system "samtools view -b -F 0x904 -q 20 -o q20_${ind}_xercons_merged.bam dedup_${ind}_xercons_merged.bam && samtools index q20_${ind}_xercons_merged.bam\n";
+        ## plots + lgdistribution + MCMC stats on a 1M-read random subset
+        system "PATH=$envbin:\$PATH mapDamage -i q20_${ind}_xercons_merged.bam -r $genome -d $mdout/$ind --downsample=1000000 --merge-reference-sequences\n";
+        ## rescaled BAM from ALL reads, using the stats just estimated
+        system "PATH=$envbin:\$PATH mapDamage -i q20_${ind}_xercons_merged.bam -r $genome -d $mdout/$ind --rescale-only --merge-reference-sequences\n";
+        $pm->finish;
+}
+
+$pm->wait_all_children;
+```
+output folder: merged_bwamem2/ (for the bams) and mapdamage_full_mem2/(results)
